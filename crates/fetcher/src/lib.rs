@@ -24,6 +24,7 @@ mod peer_score;
 mod routable;
 mod header_round;
 mod memory_blocks;
+mod recv_buffers;
 mod surveyed_page;
 
 use std::collections::{HashMap, VecDeque};
@@ -55,6 +56,7 @@ pub use crate::feed_request::{BlockStaging, BlocksRequest, HeaderRequest, Survey
 pub use crate::feed_worker::FeedSpec;
 pub use crate::header_admission::{AdmitAll, HeaderAdmission};
 pub use crate::memory_blocks::MemoryBlocks;
+pub use crate::recv_buffers::RecvBuffers;
 pub use crate::surveyed_page::SurveyedPage;
 
 use crate::ewma_latency::EwmaLatency;
@@ -70,8 +72,6 @@ use crate::header_round::HeaderRound;
 
 // ── Constants ──────────────────────────────────────────────────────────────
 
-const PROVIDED_BUF_SIZE: u32 = 256 * 1024;
-const PROVIDED_BUF_COUNT: u32 = 4_096;
 const PROVIDED_BUF_GROUP_ID: u16 = 1;
 const CQE_DRAIN_CAP: usize = 1024;
 const CONNECT_TIMEOUT_SECS: u64 = 5;
@@ -82,6 +82,9 @@ const BLOCK_NO_PROGRESS_TIMEOUT_SECS: u64 = 300;
 const HEADERS_PHASE_DEADLINE_SECS: u64 = 120;
 const HEADERS_TIP_WINDOW_SECS: u64 = 15;
 const HEADERS_PAGE_WINDOW_SECS: u64 = 3;
+/// Peers that must send the same page to end a round early below the
+/// network checkpoint, where there is only one chain to agree on.
+const SETTLED_PAGE_QUORUM: usize = 3;
 const TARGET_LIVE_PEERS: usize = 64;
 const RECV_BUF_CAPACITY: usize = 4 * 1024 * 1024;
 
@@ -236,8 +239,21 @@ impl Fetcher {
         peer_addrs: Vec<SocketAddrV4>,
         data_dir: &std::path::Path,
     ) -> io::Result<Self> {
+        Self::with_buffers(network, peer_addrs, data_dir, RecvBuffers::REPLAY)
+    }
+
+    /// [`Self::new`] with a receive-buffer pool of `buffers`.
+    ///
+    /// # Errors
+    /// As [`Self::new`].
+    pub fn with_buffers(
+        network: Network,
+        peer_addrs: Vec<SocketAddrV4>,
+        data_dir: &std::path::Path,
+        buffers: RecvBuffers,
+    ) -> io::Result<Self> {
         let file_io = FileIoHandle::spawn(data_dir)?;
-        let mut fetcher = Self::with_handle(network, peer_addrs.clone(), file_io)?;
+        let mut fetcher = Self::with_handle(network, peer_addrs.clone(), file_io, buffers)?;
         fetcher.peer_book = PeerBook::persistent(peer_addrs, data_dir)?;
         Ok(fetcher)
     }
@@ -257,10 +273,11 @@ where
         network: Network,
         peer_addrs: Vec<SocketAddrV4>,
         file_io: FileIoHandle<RReq, RResp>,
+        buffers: RecvBuffers,
     ) -> io::Result<Self> {
         let mut ring = make_ring()?;
         let pbr = ring
-            .register_provided_buffers(PROVIDED_BUF_GROUP_ID, PROVIDED_BUF_COUNT, PROVIDED_BUF_SIZE)
+            .register_provided_buffers(PROVIDED_BUF_GROUP_ID, buffers.count(), buffers.size())
             .map_err(|e| io::Error::other(format!("register_provided_buffers: {e:?}")))?;
 
         Ok(Self {
@@ -623,7 +640,18 @@ where
         end: BlockHeight,
         admission: &mut impl HeaderAdmission,
     ) -> Result<Option<(Attachment, Vec<BlockHeader>)>, FetchError> {
-        let round = self.collect_round(request, end, Duration::from_secs(HEADERS_PAGE_WINDOW_SECS))?;
+        let mut round = HeaderRound::new(
+            Duration::from_secs(HEADERS_PAGE_WINDOW_SECS),
+            Duration::from_secs(HEADERS_TIP_WINDOW_SECS),
+        );
+        if self
+            .network
+            .checkpoint()
+            .is_some_and(|(height, _)| request.next_height() < height)
+        {
+            round = round.with_quorum(SETTLED_PAGE_QUORUM);
+        }
+        let round = self.collect_round(request, end, round)?;
         Ok(self.settle_round(round, admission))
     }
 
@@ -644,23 +672,19 @@ where
             return Err(FetchError::NoPeers);
         }
         let request = HeaderLocator::new(start, base, held);
-        let round = self.collect_round(
-            &request,
-            BlockHeight::new(u32::MAX),
-            Duration::from_secs(HEADERS_TIP_WINDOW_SECS),
-        )?;
+        let tip_window = Duration::from_secs(HEADERS_TIP_WINDOW_SECS);
+        let round = self.collect_round(&request, BlockHeight::new(u32::MAX), HeaderRound::new(tip_window, tip_window))?;
         Ok(round.into_ranked().into_iter().map(SurveyedPage::from).collect())
     }
 
-    /// Send `request` to every ready peer and collect the replies in a
-    /// [`HeaderRound`] until it is over; `page_window` is how long the round
-    /// waits for the rest once one peer has offered a page.
+    /// Send `request` to every ready peer and collect the replies in `round`
+    /// until it is over.
     #[allow(clippy::too_many_lines)]
     fn collect_round(
         &mut self,
         request: &HeaderLocator,
         end: BlockHeight,
-        page_window: Duration,
+        mut round: HeaderRound,
     ) -> Result<HeaderRound, FetchError> {
         let locator = request.tip();
         self.ensure_peers()?;
@@ -699,7 +723,6 @@ where
         let mut version_payload = Vec::new();
         encode_version("/mantle-replay-iouring:0.1.0/", &mut version_payload);
         let mut last_status = Instant::now();
-        let mut round = HeaderRound::new(page_window, Duration::from_secs(HEADERS_TIP_WINDOW_SECS));
 
         loop {
             self.ring.push_tick(Duration::from_secs(1))?;

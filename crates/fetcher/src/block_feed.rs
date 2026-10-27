@@ -147,7 +147,7 @@ mod tests {
     use mantle::primitives::BlockHeight;
 
     use super::BlockFeed;
-    use crate::{AdmitAll, BlockStaging, BlocksRequest, FeedItem, FeedSpec, HeaderRequest};
+    use crate::{AdmitAll, BlockStaging, BlocksRequest, FeedItem, FeedSpec, HeaderRequest, RecvBuffers};
 
     struct FeedFixture {
         dir: PathBuf,
@@ -166,6 +166,7 @@ mod tests {
                 peers: Vec::new(),
                 cache_dir: self.dir.clone(),
                 buffered: 4,
+                recv_buffers: RecvBuffers::LIGHT,
             })
             .expect("spawn")
         }

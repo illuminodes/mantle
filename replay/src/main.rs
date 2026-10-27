@@ -36,7 +36,7 @@ use mantle_validator::{
     PrepPool, ScriptPool,
 };
 
-use mantle_fetcher::{AdmitAll, BlockFeed, BlockStaging, BlocksRequest, FeedItem, FeedSpec, HeaderRequest};
+use mantle_fetcher::{AdmitAll, BlockFeed, BlockStaging, BlocksRequest, FeedItem, FeedSpec, HeaderRequest, RecvBuffers};
 use crate::failures::FailureLog;
 use crate::replay_loop::ReplayLoop;
 use crate::report::Reporter;
@@ -666,6 +666,7 @@ fn run(args: &Args) -> Result<u64, String> {
         peers: args.extra_peers.addrs().to_vec(),
         cache_dir: block_cache_dir.to_owned(),
         buffered: args.verify.window,
+        recv_buffers: RecvBuffers::REPLAY,
     })
     .map_err(|e| format!("spawn block feed: {e}"))?;
     let (header_pairs, _) = feed.headers(HeaderRequest {

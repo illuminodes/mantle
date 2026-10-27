@@ -51,6 +51,12 @@ impl<'a> HeaderLocator<'a> {
         }
     }
 
+    /// The height a page extending the held chain starts at.
+    pub(crate) fn next_height(&self) -> BlockHeight {
+        let held = u32::try_from(self.chain.len()).unwrap_or(u32::MAX);
+        BlockHeight::new(self.start.to_u32().saturating_add(held))
+    }
+
     /// The newest locator hash, naming the request this locator makes.
     pub(crate) fn tip(&self) -> Hash256 {
         self.hashes[0]

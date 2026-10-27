@@ -10,7 +10,7 @@ use quetzalcoatl::spsc;
 
 use crate::feed_item::{FedBlock, FeedItem};
 use crate::feed_request::{BlockStaging, BlocksRequest, FeedRequest, HeaderRequest, SurveyRequest};
-use crate::{Fetcher, HeaderAdmission, MemoryBlocks};
+use crate::{Fetcher, HeaderAdmission, MemoryBlocks, RecvBuffers};
 
 /// Where a [`crate::BlockFeed`]'s fetcher connects and caches.
 #[derive(Debug, Clone)]
@@ -21,6 +21,8 @@ pub struct FeedSpec {
     /// Blocks the hand-over ring holds; one window lets the next window
     /// download while the caller works on this one.
     pub buffered: usize,
+    /// The fetcher's receive-buffer pool.
+    pub recv_buffers: RecvBuffers,
 }
 
 pub(crate) enum FeedStop {
@@ -42,7 +44,7 @@ impl<A: HeaderAdmission> FeedWorker<A> {
 
     pub(crate) fn run(mut self) {
         let spec = &self.spec;
-        let mut fetcher = match Fetcher::new(spec.network, spec.peers.clone(), &spec.cache_dir) {
+        let mut fetcher = match Fetcher::with_buffers(spec.network, spec.peers.clone(), &spec.cache_dir, spec.recv_buffers) {
             Ok(fetcher) => fetcher,
             Err(error) => {
                 let _ = self.items.push_block(FeedItem::Failed(format!("fetcher init: {error}")));

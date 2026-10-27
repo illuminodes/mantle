@@ -11,12 +11,14 @@ use crate::peer_page::PeerPage;
 ///
 /// The round is over when every ready peer has answered, or
 /// `page_window` after the first page, or `empty_window` after the first
-/// "nothing better" when no page has come. Peers that send the same page
-/// share one candidate.
+/// "nothing better" when no page has come. With a quorum set, it is also
+/// over as soon as that many peers have sent the same page. Peers that send
+/// the same page share one candidate.
 #[derive(Debug)]
 pub(crate) struct HeaderRound {
     page_window: Duration,
     empty_window: Duration,
+    quorum: Option<usize>,
     first_page: Option<Instant>,
     first_empty: Option<Instant>,
     candidates: Vec<RoundCandidate>,
@@ -37,10 +39,17 @@ impl HeaderRound {
         Self {
             page_window,
             empty_window,
+            quorum: None,
             first_page: None,
             first_empty: None,
             candidates: Vec::new(),
         }
+    }
+
+    /// End the round once `peers` distinct peers have sent the same page.
+    pub(crate) const fn with_quorum(mut self, peers: usize) -> Self {
+        self.quorum = Some(peers);
+        self
     }
 
     pub(crate) fn offer(&mut self, page: PeerPage, from: SocketAddrV4, now: Instant) {
@@ -78,6 +87,12 @@ impl HeaderRound {
             return false;
         }
         if answered >= ready {
+            return true;
+        }
+        if self
+            .quorum
+            .is_some_and(|peers| self.candidates.iter().any(|candidate| candidate.senders.len() >= peers))
+        {
             return true;
         }
         match (self.first_page, self.first_empty) {
@@ -174,6 +189,19 @@ mod tests {
 
         assert!(!round.is_over(1, 8, start + PAGE));
         assert!(round.is_over(1, 8, start + EMPTY));
+    }
+
+    #[test]
+    fn a_quorum_on_one_page_ends_the_round_at_once() {
+        let now = Instant::now();
+        let mut round = HeaderRound::new(PAGE, EMPTY).with_quorum(2);
+        round.offer(RoundFixture::page(3, 0, 6), RoundFixture::peer(1), now);
+        assert!(!round.is_over(1, 8, now));
+        round.offer(RoundFixture::page(3, 5, 6), RoundFixture::peer(2), now);
+        assert!(!round.is_over(2, 8, now), "two different pages are no quorum");
+        round.offer(RoundFixture::page(3, 0, 6), RoundFixture::peer(3), now);
+
+        assert!(round.is_over(3, 8, now));
     }
 
     #[test]
