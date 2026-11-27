@@ -4,6 +4,7 @@ use mantle::primitives::{BlockHeader, BlockHeight, BlockTime, ChainWork, Hash256
 
 use crate::chain_view::{ChainView, Coin, TipInfo};
 use crate::error::{ChainViewError, ValidationError};
+use crate::rules::{ConsensusRules, NetworkRulesExt};
 use crate::validation::{Clock, HeaderContextExt, HeaderValidationExt};
 
 /// A header chain grown from genesis that admits a header only when it
@@ -22,7 +23,7 @@ pub struct HeaderChain {
     heights: PrehashedMap<Hash256, BlockHeight>,
     checkpoint: Option<(BlockHeight, Hash256)>,
     minimum_work: ChainWork,
-    allow_min_difficulty: bool,
+    rules: ConsensusRules,
 }
 
 impl HeaderChain {
@@ -31,7 +32,7 @@ impl HeaderChain {
     #[must_use]
     pub fn for_network(network: Network) -> Option<Self> {
         let genesis = network.genesis_header()?;
-        Some(Self::from_genesis(genesis, Self::allows_min_difficulty(network)).under_rules_of(network))
+        Some(Self::from_genesis(genesis, network.header_rules()).under_rules_of(network))
     }
 
     /// [`Self::from_tail`] under `network`'s difficulty rules, checkpoint and
@@ -43,12 +44,8 @@ impl HeaderChain {
         work: ChainWork,
         headers: &[BlockHeader],
     ) -> Option<Self> {
-        Self::from_tail(base, work, headers, Self::allows_min_difficulty(network))
+        Self::from_tail(base, work, headers, network.header_rules())
             .map(|chain| chain.under_rules_of(network))
-    }
-
-    const fn allows_min_difficulty(network: Network) -> bool {
-        matches!(network, Network::Testnet3 | Network::Testnet4)
     }
 
     fn under_rules_of(self, network: Network) -> Self {
@@ -57,11 +54,11 @@ impl HeaderChain {
     }
 
     #[must_use]
-    pub fn from_genesis(genesis: BlockHeader, allow_min_difficulty: bool) -> Self {
-        Self::single(BlockHeight::ZERO, ChainWork::of_header(&genesis), genesis, allow_min_difficulty)
+    pub fn from_genesis(genesis: BlockHeader, rules: ConsensusRules) -> Self {
+        Self::single(BlockHeight::ZERO, ChainWork::of_header(&genesis), genesis, rules)
     }
 
-    fn single(base: BlockHeight, work: ChainWork, header: BlockHeader, allow_min_difficulty: bool) -> Self {
+    fn single(base: BlockHeight, work: ChainWork, header: BlockHeader, rules: ConsensusRules) -> Self {
         let mut heights = PrehashedMap::default();
         heights.insert(header.hash(), base);
         Self {
@@ -71,7 +68,7 @@ impl HeaderChain {
             heights,
             checkpoint: None,
             minimum_work: ChainWork::ZERO,
-            allow_min_difficulty,
+            rules,
         }
     }
 
@@ -83,10 +80,10 @@ impl HeaderChain {
         base: BlockHeight,
         work: ChainWork,
         headers: &[BlockHeader],
-        allow_min_difficulty: bool,
+        rules: ConsensusRules,
     ) -> Option<Self> {
         let (first, rest) = headers.split_first()?;
-        let mut chain = Self::single(base, work, *first, allow_min_difficulty);
+        let mut chain = Self::single(base, work, *first, rules);
         for header in rest {
             if header.prev_block() != chain.tip().hash {
                 return None;
@@ -179,7 +176,7 @@ impl HeaderChain {
             return Err(ValidationError::UnknownParent);
         }
         header.check_pow()?;
-        let context = header.check_context(self, clock, self.allow_min_difficulty)?;
+        let context = header.check_context(self, clock)?;
         let hash = header.hash();
         if self
             .checkpoint
@@ -341,6 +338,10 @@ impl ChainView for HeaderChain {
         let hash = self.headers.last().map_or(Hash256::ZERO, BlockHeader::hash);
         TipInfo { hash, height }
     }
+
+    fn rules(&self) -> &ConsensusRules {
+        &self.rules
+    }
 }
 
 #[cfg(test)]
@@ -353,8 +354,11 @@ mod tests {
     use super::HeaderChain;
     use crate::chain_view::ChainView;
     use crate::error::ValidationError;
+    use crate::rules::ConsensusRules;
     use crate::test_helpers::decode_hex;
     use crate::validation::FixedClock;
+
+    const RULES: ConsensusRules = ConsensusRules::MAINNET;
 
     const MAINNET_HEADERS: [&str; 3] = [
         "010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e36299",
@@ -485,7 +489,7 @@ mod tests {
             bits,
             Nonce::new(0),
         );
-        let mut chain = HeaderChain::from_genesis(genesis, false);
+        let mut chain = HeaderChain::from_genesis(genesis, RULES);
         let stale = BlockHeader::new(
             BlockVersion::new(1),
             genesis.hash(),
@@ -571,7 +575,7 @@ mod tests {
     #[test]
     fn a_branch_with_no_more_work_than_the_headers_it_replaces_is_refused() {
         let genesis = MainnetFixture::easy_genesis();
-        let mut chain = HeaderChain::from_genesis(genesis, false);
+        let mut chain = HeaderChain::from_genesis(genesis, RULES);
         let held = MainnetFixture::easy_branch(&genesis, 2, 1);
         for header in &held {
             chain.extend(*header, &CLOCK).expect("held");
@@ -590,7 +594,7 @@ mod tests {
     #[test]
     fn a_branch_with_more_work_replaces_and_adds_its_work() {
         let genesis = MainnetFixture::easy_genesis();
-        let mut chain = HeaderChain::from_genesis(genesis, false);
+        let mut chain = HeaderChain::from_genesis(genesis, RULES);
         let held = MainnetFixture::easy_branch(&genesis, 2, 1);
         for header in &held {
             chain.extend(*header, &CLOCK).expect("held");
@@ -660,7 +664,7 @@ mod tests {
     fn a_tail_extends_like_the_whole_chain_and_reports_its_heights() {
         let genesis = MainnetFixture::easy_genesis();
         let branch = MainnetFixture::easy_branch(&genesis, 30, 1);
-        let mut whole = HeaderChain::from_genesis(genesis, false);
+        let mut whole = HeaderChain::from_genesis(genesis, RULES);
         for header in &branch[..29] {
             whole.extend(*header, &CLOCK).expect("whole");
         }
@@ -669,7 +673,7 @@ mod tests {
             base,
             whole.work_at(base).expect("held"),
             whole.headers_from(base),
-            false,
+            RULES,
         )
         .expect("linked");
 
@@ -686,16 +690,16 @@ mod tests {
     fn a_tail_refuses_a_branch_below_its_base_and_one_too_short_for_its_median() {
         let genesis = MainnetFixture::easy_genesis();
         let held = MainnetFixture::easy_branch(&genesis, 30, 1);
-        let mut whole = HeaderChain::from_genesis(genesis, false);
+        let mut whole = HeaderChain::from_genesis(genesis, RULES);
         for header in &held {
             whole.extend(*header, &CLOCK).expect("whole");
         }
         let base = BlockHeight::new(20);
         let mut tail =
-            HeaderChain::from_tail(base, whole.work_at(base).expect("held"), whole.headers_from(base), false)
+            HeaderChain::from_tail(base, whole.work_at(base).expect("held"), whole.headers_from(base), RULES)
                 .expect("linked");
         let below = MainnetFixture::easy_branch(&held[14], 20, 2);
-        let mut short = HeaderChain::from_tail(base, ChainWork::ZERO, &held[19..25], false).expect("linked");
+        let mut short = HeaderChain::from_tail(base, ChainWork::ZERO, &held[19..25], RULES).expect("linked");
 
         assert_eq!(
             tail.replace_from(BlockHeight::new(16), &below, &CLOCK),
@@ -714,15 +718,15 @@ mod tests {
         let mut branch = MainnetFixture::easy_branch(&genesis, 3, 1);
         branch.swap(1, 2);
 
-        assert!(HeaderChain::from_tail(BlockHeight::new(1), ChainWork::ZERO, &branch, false).is_none());
-        assert!(HeaderChain::from_tail(BlockHeight::new(1), ChainWork::ZERO, &[], false).is_none());
+        assert!(HeaderChain::from_tail(BlockHeight::new(1), ChainWork::ZERO, &branch, RULES).is_none());
+        assert!(HeaderChain::from_tail(BlockHeight::new(1), ChainWork::ZERO, &[], RULES).is_none());
     }
 
     #[test]
     fn forgetting_keeps_the_start_of_the_retarget_period() {
         let genesis = MainnetFixture::easy_genesis();
         let branch = MainnetFixture::easy_branch(&genesis, 40, 1);
-        let mut chain = HeaderChain::from_genesis(genesis, false);
+        let mut chain = HeaderChain::from_genesis(genesis, RULES);
         for header in &branch[..39] {
             chain.extend(*header, &CLOCK).expect("held");
         }
@@ -740,7 +744,7 @@ mod tests {
         let genesis = MainnetFixture::easy_genesis();
         let branch = MainnetFixture::easy_branch(&genesis, 61, 1);
         let mut chain =
-            HeaderChain::from_tail(BlockHeight::new(2_000), ChainWork::ZERO, &branch[..60], false).expect("linked");
+            HeaderChain::from_tail(BlockHeight::new(2_000), ChainWork::ZERO, &branch[..60], RULES).expect("linked");
 
         chain.forget_below(BlockHeight::new(2_059));
 

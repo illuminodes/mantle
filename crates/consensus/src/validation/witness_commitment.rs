@@ -1,4 +1,4 @@
-use mantle::primitives::{Block, BlockHeight, Hash256, Transaction};
+use mantle::primitives::{Block, Hash256, Transaction};
 
 use crate::error::ValidationError;
 use crate::merkle::compute_merkle_root;
@@ -16,9 +16,6 @@ pub struct WitnessCommitment<'a> {
 }
 
 impl<'a> WitnessCommitment<'a> {
-    /// Mainnet height at which BIP141 (segwit) became active.
-    pub const SEGWIT_HEIGHT: BlockHeight = BlockHeight::new(481_824);
-
     const PREFIX: [u8; 6] = [0x6a, 0x24, 0xaa, 0x21, 0xa9, 0xed];
     const MIN_SCRIPT_LEN: usize = 38;
     const RESERVED_VALUE_LEN: usize = 32;
@@ -37,16 +34,16 @@ impl<'a> WitnessCommitment<'a> {
         &self.script[Self::PREFIX.len()..Self::MIN_SCRIPT_LEN]
     }
 
-    /// Enforce the commitment rules for a block at `height`.
+    /// Enforce the commitment rules, with segwit active or not.
     ///
     /// Blocks without an active commitment (before segwit, or without the
     /// commitment output) may not carry witness data at all.
     ///
     /// # Errors
     /// `BadWitnessNonceSize`, `BadWitnessMerkleMatch` or `UnexpectedWitness`.
-    pub fn check(block: &'a Block, height: BlockHeight) -> Result<(), ValidationError> {
+    pub fn check(block: &'a Block, segwit_active: bool) -> Result<(), ValidationError> {
         let coinbase = &block.transactions[0];
-        let commitment = if height >= Self::SEGWIT_HEIGHT {
+        let commitment = if segwit_active {
             Self::find(coinbase)
         } else {
             None

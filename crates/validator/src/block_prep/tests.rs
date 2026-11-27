@@ -100,7 +100,6 @@ impl TestChain {
         BlockPreparer::new(
             self.snapshot(),
             FixedClock(u64::from(START_TIME) + 100_000_000),
-            false,
             CommitPlan {
                 every: 4,
                 boundary: Durability::Flushed,

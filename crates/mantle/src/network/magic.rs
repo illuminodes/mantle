@@ -12,6 +12,7 @@ pub enum Magic {
     Mainnet,
     Testnet3,
     Testnet4,
+    Testnet5,
     Signet,
     Regtest,
     /// A 4-byte magic value that does not match any known network.
@@ -25,6 +26,7 @@ impl Magic {
             Self::Mainnet => [0xf9, 0xbe, 0xb4, 0xd9],
             Self::Testnet3 => [0x0b, 0x11, 0x09, 0x07],
             Self::Testnet4 => [0x1c, 0x16, 0x3f, 0x28],
+            Self::Testnet5 => *b"FIVE",
             Self::Signet => [0x0a, 0x03, 0xcf, 0x40],
             Self::Regtest => [0xfa, 0xbf, 0xb5, 0xda],
             Self::Unknown(b) => b,
@@ -39,6 +41,7 @@ impl Magic {
             [0xf9, 0xbe, 0xb4, 0xd9] => Self::Mainnet,
             [0x0b, 0x11, 0x09, 0x07] => Self::Testnet3,
             [0x1c, 0x16, 0x3f, 0x28] => Self::Testnet4,
+            [0x46, 0x49, 0x56, 0x45] => Self::Testnet5,
             [0x0a, 0x03, 0xcf, 0x40] => Self::Signet,
             [0xfa, 0xbf, 0xb5, 0xda] => Self::Regtest,
             other => Self::Unknown(other),
@@ -101,7 +104,9 @@ mod tests {
             Magic::Mainnet,
             Magic::Testnet3,
             Magic::Testnet4,
+            Magic::Testnet5,
             Magic::Signet,
+            Magic::Regtest,
         ] {
             assert_eq!(Magic::from_bytes(m.bytes()), Some(m));
         }

@@ -41,14 +41,20 @@ impl Transaction {
         script.len() >= encoded.len() && script[..encoded.len()] == encoded
     }
 
-    /// Minimal Script push encoding of a block height as used by BIP34.
+    /// Script encoding of a block height as used by BIP34, matching Core's
+    /// `CScript() << nHeight`: `OP_0`, `OP_1`..`OP_16`, or a minimal push.
     ///
     /// # Panics
     /// Never in practice — a `u32` height encodes to at most 5 bytes, which fits in `u8`.
     #[must_use]
     pub fn bip34_height_script(height: BlockHeight) -> Vec<u8> {
-        if height == BlockHeight::ZERO {
-            return vec![0x00];
+        const OP_1_MINUS_ONE: u32 = 0x50;
+        match height.to_u32() {
+            0 => return vec![0x00],
+            n @ 1..=16 => {
+                return vec![u8::try_from(OP_1_MINUS_ONE + n).expect("OP_1..OP_16 fit u8")];
+            }
+            _ => {}
         }
         let mut le = height.to_u32().to_le_bytes().to_vec();
         while le.last() == Some(&0) {
@@ -427,8 +433,9 @@ mod tests {
 
     #[test]
     fn bip34_height_script_small() {
-        let script = Transaction::bip34_height_script(BlockHeight::new(1));
-        assert_eq!(script, vec![0x01, 0x01]);
+        assert_eq!(Transaction::bip34_height_script(BlockHeight::new(1)), vec![0x51]);
+        assert_eq!(Transaction::bip34_height_script(BlockHeight::new(16)), vec![0x60]);
+        assert_eq!(Transaction::bip34_height_script(BlockHeight::new(17)), vec![0x01, 0x11]);
     }
 
     #[test]

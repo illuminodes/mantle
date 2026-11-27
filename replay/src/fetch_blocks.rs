@@ -29,7 +29,7 @@ Targets (positional or one per line in a --targets file):
 Options:
     --out DIR             Output directory for .block files.
     --targets PATH        Read targets from PATH; may be repeated.
-    --network NAME        mainnet | testnet3 | testnet4 | signet | regtest
+    --network NAME        mainnet | testnet3 | testnet4 | testnet5 | signet | regtest
                           (default: mainnet).
     --peer HOST:PORT      P2P peer; may be repeated.
     --peer-file PATH      One IP:PORT per line, e.g. rank-peers output.

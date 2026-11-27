@@ -12,12 +12,20 @@ use mantle::primitives::{
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
+/// A coinbase scriptSig: the BIP34 height followed by one extranonce byte,
+/// so it meets the two-byte minimum at every height.
+fn coinbase_script(height: BlockHeight) -> Vec<u8> {
+    let mut script = Transaction::bip34_height_script(height);
+    script.push(0x00);
+    script
+}
+
 fn coinbase_tx(height: BlockHeight, value: u64) -> Transaction {
     Transaction {
         version: TxVersion::new(1),
         inputs: vec![TxIn {
             previous_output: NULL_OUTPOINT,
-            script_sig: Transaction::bip34_height_script(height).into(),
+            script_sig: coinbase_script(height).into(),
             sequence: Sequence::MAX,
             witness: Witness::empty(),
         }],
@@ -253,7 +261,7 @@ fn nbits_negative_is_invalid() {
 fn bip34_height_encoding() {
     assert_eq!(
         Transaction::bip34_height_script(BlockHeight::new(1)),
-        vec![0x01, 0x01]
+        vec![0x51]
     );
     assert_eq!(
         Transaction::bip34_height_script(BlockHeight::new(256)),
@@ -325,7 +333,7 @@ fn unknown_parent_rejected() {
         transactions: vec![tx],
     };
     assert_eq!(
-        validate_block_context(&block, &view, false),
+        validate_block_context(&block, &view),
         Err(ValidationError::UnknownParent)
     );
 }
@@ -363,7 +371,7 @@ fn timestamp_too_early_rejected() {
     };
     let _ = tip_header; // used for clarity
     assert_eq!(
-        validate_block_context(&block, &view, false),
+        validate_block_context(&block, &view),
         Err(ValidationError::TimestampTooEarly)
     );
 }
@@ -399,7 +407,7 @@ fn timestamp_too_far_future_rejected() {
         transactions: vec![tx],
     };
     assert_eq!(
-        validate_block_context_with_clock(&block, &view, &FixedClock(now), false),
+        validate_block_context_with_clock(&block, &view, &FixedClock(now)),
         Err(ValidationError::TimestampTooFarFuture)
     );
 }
@@ -424,7 +432,7 @@ fn bip34_missing_rejected() {
         transactions: vec![tx],
     };
     assert_eq!(
-        validate_block_context(&block, &view, false),
+        validate_block_context(&block, &view),
         Err(ValidationError::Bip34HeightMissing)
     );
 }
@@ -970,7 +978,7 @@ fn connect_coinbase_reward_exceeds_subsidy_rejected() {
         version: TxVersion::new(1),
         inputs: vec![TxIn {
             previous_output: NULL_OUTPOINT,
-            script_sig: Transaction::bip34_height_script(BlockHeight::new(1)).into(),
+            script_sig: coinbase_script(BlockHeight::new(1)).into(),
             sequence: Sequence::MAX,
             witness: Witness::empty(),
         }],
@@ -1038,7 +1046,7 @@ fn connect_sigops_limit_exceeded() {
         version: TxVersion::new(1),
         inputs: vec![TxIn {
             previous_output: NULL_OUTPOINT,
-            script_sig: Transaction::bip34_height_script(BlockHeight::new(1)).into(),
+            script_sig: coinbase_script(BlockHeight::new(1)).into(),
             sequence: Sequence::MAX,
             witness: Witness::empty(),
         }],

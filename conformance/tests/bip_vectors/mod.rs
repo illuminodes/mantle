@@ -21,6 +21,7 @@ use mantle_consensus::validation::{
 
 mod bip112;
 mod bip143;
+mod bip54;
 mod bip65;
 mod bip66;
 mod fixtures;

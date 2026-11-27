@@ -4,6 +4,7 @@ use mantle::primitives::{
 };
 
 use crate::error::ChainViewError;
+use crate::rules::ConsensusRules;
 
 // ── Coin ──────────────────────────────────────────────────────────────────────
 
@@ -162,6 +163,11 @@ pub trait ChainView {
 
     /// Current tip of the chain as seen by this view.
     fn tip(&self) -> TipInfo;
+
+    /// The consensus rules of the network this chain belongs to.
+    fn rules(&self) -> &ConsensusRules {
+        &ConsensusRules::MAINNET
+    }
 }
 
 // ── MemoryChainView ───────────────────────────────────────────────────────────
@@ -184,6 +190,7 @@ pub struct MemoryChainView {
     header_index: PrehashedMap<Hash256, BlockHeight>,
     /// Live UTXO set.
     utxos: PrehashedMap<OutPoint, Coin>,
+    rules: ConsensusRules,
 }
 
 impl MemoryChainView {
@@ -201,6 +208,13 @@ impl MemoryChainView {
             height_base: base_height,
             ..Self::default()
         }
+    }
+
+    /// Validate against `rules` instead of mainnet's.
+    #[must_use]
+    pub fn with_rules(mut self, rules: ConsensusRules) -> Self {
+        self.rules = rules;
+        self
     }
 
     /// Append a header to the canonical chain. Must be called in order.
@@ -302,6 +316,10 @@ impl ChainView for MemoryChainView {
                 }
             }
         }
+    }
+
+    fn rules(&self) -> &ConsensusRules {
+        &self.rules
     }
 }
 

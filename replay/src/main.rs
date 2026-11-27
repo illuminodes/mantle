@@ -30,6 +30,7 @@ use mantle::primitives::{BlockHeader, BlockHeight, Hash256};
 use mantle_storage::StorageHandle;
 use mantle_storage::types::Durability;
 use mantle_utxo_hash::UtxoSetHash;
+use mantle_consensus::rules::NetworkRulesExt;
 use mantle_consensus::validation::SystemClock;
 use mantle_validator::{
     BlockPreparer, CommitPlan, ConnectPipeline, HeaderSnapshot, InFlightLimit, OnScriptFailure,
@@ -139,11 +140,12 @@ Options:
     --data-dir DIR        Validated storage root (default: ./data/<network>)
     --block-cache-dir DIR Separate block/header cache for download-only runs.
                           Defaults to --data-dir.
-    --network NAME        mainnet | testnet3 | testnet4 | signet | regtest
+    --network NAME        mainnet | testnet3 | testnet4 | testnet5 | signet | regtest
                           (default: mainnet). Aliases: main, test, testnet.
     --peer HOST:PORT      Extra P2P peer; may be repeated. Required when the
                           network has no built-in seed list (testnet3, signet,
-                          regtest); optional otherwise (mainnet/testnet4).
+                          regtest); optional otherwise (mainnet/testnet4/
+                          testnet5).
     --peer-file PATH      Append one IP:PORT per line to the peer list.
                           Blank lines and `#`-prefixed comments are skipped.
                           Useful with the curated lists `discover-peers`
@@ -157,8 +159,8 @@ Options:
                           one being connected (default: 2).
     --download-only       Fetch and cache blocks, without replaying or mutating
                           validated chain state. The only mode allowed on
-                          networks other than mainnet, whose consensus
-                          parameters are not implemented yet.
+                          networks other than mainnet and testnet5, whose
+                          consensus rules are not implemented yet.
     --start-height N      First height to validate. Default: storage tip + 1.
     --stop-height N       Last height to validate (inclusive).
                           Default: peer tip from one getheaders call.
@@ -367,10 +369,10 @@ fn parse_args() -> Result<Args, String> {
         i += 1;
     }
 
-    if !download_only && network != Network::Mainnet {
+    if !download_only && network.consensus_rules().is_none() {
         return Err(format!(
-            "validation on {} is not supported: activation heights are mainnet-only; \
-             use --download-only",
+            "validation on {} is not supported: only mainnet and testnet5 consensus \
+             rules are implemented; use --download-only",
             network.name()
         ));
     }
@@ -716,7 +718,12 @@ fn run(args: &Args) -> Result<u64, String> {
 
     // ── Phase 2: download + replay, one window at a time ───────────────
     let headers: Vec<BlockHeader> = header_pairs.iter().map(|(_, h)| *h).collect();
-    let snapshot = build_snapshot(start_height, &headers, args.network, &mut storage)?;
+    let rules = args
+        .network
+        .consensus_rules()
+        .ok_or_else(|| format!("no consensus rules for {}", args.network.name()))?;
+    let snapshot =
+        build_snapshot(start_height, &headers, args.network, &mut storage)?.with_rules(rules);
 
     let snapshot = Arc::new(snapshot);
     let commits = CommitPlan {
@@ -727,12 +734,7 @@ fn run(args: &Args) -> Result<u64, String> {
             Durability::Synced
         },
     };
-    let preparer = BlockPreparer::new(
-        Arc::clone(&snapshot),
-        SystemClock,
-        matches!(args.network, Network::Testnet3 | Network::Testnet4),
-        commits,
-    );
+    let preparer = BlockPreparer::new(Arc::clone(&snapshot), SystemClock, commits);
     let prep = PrepPool::new(preparer, args.prep_threads, PREP_DEPTH, start_height)
         .map_err(|e| format!("spawn prep threads: {e}"))?;
     let pool = ScriptPool::new(if args.skip_script { 0 } else { args.script_threads })

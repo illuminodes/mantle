@@ -355,7 +355,7 @@ Implemented: M1–M5 as staged above. Deviations and known gaps:
 - **Execution cache key.** Fixed in `58a8867`. The original key `(scriptSig, scriptPubKey, witness, amount, flags)` omitted the spending transaction and had no length prefixes, so a valid scriptSig copied into a second transaction spending an identically scripted output of equal value was accepted from cache without a signature check. The key is now `(wtxid, n_in, amount, len(spk), spk, flags)` and only successes are cached. Regression tests: `crates/consensus/src/validation/tests_script_cache.rs`.
 - **BIP341 spent outputs in `connect_block`.** Fixed in `58a8867`. `connect_block` now builds the per-transaction spent-output table whenever an input spends a P2TR output; previously every multi-input taproot spend failed with `TaprootMissingSpentOutputs`.
 - **`SignatureCache`** is implemented and exported but not wired into the interpreter.
-- **Activation heights** are mainnet-only (`ScriptFlags::for_height`). Other networks need their own table before replay on them is meaningful.
+- **Activation heights** come from `ConsensusRules` (`crates/consensus/src/rules.rs`). Only mainnet and testnet5 (BIP95, with BIP54) are defined; other networks need their own entry before replay on them is meaningful.
 - **Differential coverage** compares accept/reject verdicts only, not error kinds; the fuzzer reaches signature-valid paths rarely because inputs are unstructured bytes.
 
 ---

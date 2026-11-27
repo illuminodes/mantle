@@ -29,7 +29,10 @@ const COINBASE_MATURITY: u32 = 100;
 /// - Coinbase maturity (100 blocks)
 /// - Fee math: sum(inputs) >= sum(outputs) per tx; coinbase <= subsidy + fees
 /// - Sigop cost budget (BIP141: legacy and P2SH sigops x4 plus witness sigops <= 80,000)
+/// - BIP54: at most 2,500 potentially executed legacy sigops per transaction
 /// - BIP68 relative lock-times on version-2+ transactions
+///
+/// Activation heights come from the view's consensus rules.
 ///
 /// Returns a [`ConnectResult`] carrying the UTXO delta for the storage layer.
 ///
@@ -79,7 +82,9 @@ where
     }
     let bip30 = Bip30::new(height, block.header());
     let subsidy = block_subsidy(height);
-    let script_flags = ScriptFlags::for_height(height);
+    let rules = view.rules();
+    let script_flags = rules.script_flags(height);
+    let enforce_bip54 = rules.bip54_active(height);
 
     // Reclaim scratch vecs from ConnectScratch. The `created` and `coins`
     // vecs are stored as `'static` between calls; transmute to the block
@@ -116,7 +121,7 @@ where
     connect_scratch.in_block.clear();
     let mut spent_coins: Vec<SpentCoin<'s>> = Vec::new();
     let mut prevouts: Vec<Prevout<'s>> = Vec::new();
-    let sequence_locks = SequenceLocks::new(view, block.header(), height);
+    let sequence_locks = SequenceLocks::new(view, block.header(), height, height >= rules.csv_height);
 
     for (tx_index, tx) in block.txs().enumerate() {
         let is_coinbase = tx_index == 0;
@@ -192,6 +197,12 @@ where
         }
         if sigop_cost > SigopCost::MAX_BLOCK_COST {
             return Err(ValidationError::SigopsLimitExceeded { cost: sigop_cost });
+        }
+        if enforce_bip54
+            && SigopCost::bip54_tx(tx, spent_coins.iter().map(|coin| coin.script_pubkey))
+                > SigopCost::MAX_TX_BIP54
+        {
+            return Err(ValidationError::Bip54SigopsExceeded { tx_index });
         }
 
         sequence_locks.check(tx, &spent_coins, tx_index)?;

@@ -59,7 +59,6 @@ impl ReplayDriver {
         let preparer = BlockPreparer::new(
             Arc::clone(&snapshot),
             FixedClock(u64::from(ChainSpec::time_at(args.spec.last_height()))),
-            false,
             commits,
         );
         let prep = PrepPool::new(

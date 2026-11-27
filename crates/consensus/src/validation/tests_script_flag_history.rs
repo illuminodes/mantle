@@ -3,6 +3,7 @@ use std::io::Cursor;
 use mantle::codec::Decode;
 use mantle::primitives::{BlockHeader, BlockHeight, Hash256, Satoshi, Transaction};
 
+use crate::rules::ConsensusRules;
 use crate::script::{ScriptFlags, verify_script};
 use crate::test_helpers::decode_hex;
 
@@ -81,7 +82,7 @@ impl HistoricalSpend {
     }
 
     fn flags_at_its_height(&self) -> ScriptFlags {
-        ScriptFlags::for_height(BlockHeight::new(self.height))
+        ConsensusRules::MAINNET.script_flags(BlockHeight::new(self.height))
     }
 }
 

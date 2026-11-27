@@ -17,22 +17,26 @@ pub(super) struct SequenceLocks<'v, V: ChainView> {
     view: &'v V,
     block_header: &'v BlockHeader,
     height: BlockHeight,
+    active: bool,
 }
 
 impl<'v, V: ChainView> SequenceLocks<'v, V> {
-    /// Mainnet height at which BIP68 (with BIP112 and BIP113) became active.
-    pub(super) const BIP68_HEIGHT: BlockHeight = BlockHeight::new(419_328);
-
     const DISABLE_FLAG: u32 = 1 << 31;
     const TYPE_FLAG: u32 = 1 << 22;
     const VALUE_MASK: u32 = 0x0000_ffff;
     const GRANULARITY_SHIFT: u32 = 9;
 
-    pub(super) fn new(view: &'v V, block_header: &'v BlockHeader, height: BlockHeight) -> Self {
+    pub(super) fn new(
+        view: &'v V,
+        block_header: &'v BlockHeader,
+        height: BlockHeight,
+        active: bool,
+    ) -> Self {
         Self {
             view,
             block_header,
             height,
+            active,
         }
     }
 
@@ -45,7 +49,7 @@ impl<'v, V: ChainView> SequenceLocks<'v, V> {
         coins: &[SpentCoin<'_>],
         tx_index: usize,
     ) -> Result<(), ValidationError> {
-        if self.height < Self::BIP68_HEIGHT || tx.version().to_u32() < 2 {
+        if !self.active || tx.version().to_u32() < 2 {
             return Ok(());
         }
         let mut min_height: i64 = -1;

@@ -19,7 +19,7 @@
 //!     rank-peers [OPTIONS] --peer-file IN.txt --out OUT.txt
 //!
 //! Options:
-//!     --network NAME       mainnet | testnet3 | testnet4 | signet | regtest
+//!     --network NAME       mainnet | testnet3 | testnet4 | testnet5 | signet | regtest
 //!                          (default: testnet4).
 //!     --peer-file PATH     Input list, one IP:PORT per line.
 //!     --out PATH           Output list, sorted ascending by RTT.
@@ -53,7 +53,7 @@ Usage:
     rank-peers [OPTIONS] --peer-file IN.txt --out OUT.txt
 
 Options:
-    --network NAME       mainnet | testnet3 | testnet4 | signet | regtest
+    --network NAME       mainnet | testnet3 | testnet4 | testnet5 | signet | regtest
                          (default: testnet4).
     --peer-file PATH     Input list, one IP:PORT per line.
     --out PATH           Output list, sorted ascending by RTT.

@@ -65,6 +65,9 @@ pub enum ValidationError {
     /// Weighted sigop cost across the block exceeds 80,000 (BIP141; equal to
     /// 20,000 legacy sigops before segwit).
     SigopsLimitExceeded { cost: u64 },
+    /// BIP54: the transaction's inputs carry more than 2,500 potentially
+    /// executed legacy sigops.
+    Bip54SigopsExceeded { tx_index: usize },
     /// Script verification rejected this input — `kind` carries the
     /// structured `ScriptError` from the interpreter.
     ScriptVerifyFailed {
@@ -103,6 +106,17 @@ pub enum ValidationError {
     BadWitnessMerkleMatch,
     /// A transaction carries witness data in a block without a witness commitment.
     UnexpectedWitness { tx_index: usize },
+    /// BIP54: the first block of a retarget period is more than two hours
+    /// earlier than its parent.
+    TimewarpAttack,
+    /// BIP54: the last block of a retarget period is earlier than its first.
+    NegativeRetargetInterval,
+    /// BIP54: a transaction's witness-stripped size is exactly 64 bytes.
+    Bip54TransactionSize64 { tx_index: usize },
+    /// BIP54: the coinbase `nLockTime` is not the block height minus one.
+    Bip54CoinbaseLocktime,
+    /// BIP54: the coinbase input's `nSequence` is final (`0xffffffff`).
+    Bip54CoinbaseSequence,
     /// `ChainView` returned an error.
     ChainView(ChainViewError),
     /// An I/O error during serialisation (e.g. computing a txid).

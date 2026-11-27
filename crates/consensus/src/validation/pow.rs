@@ -1,9 +1,8 @@
-use mantle::primitives::{BlockHeader, BlockHeight, BlockTime, BlockVersion, CompactBits, Hash256};
+use mantle::primitives::{BlockHeader, BlockHeight, BlockTime, CompactBits, Hash256};
 
 use crate::chain_view::ChainView;
 use crate::error::ValidationError;
-
-use super::structure::BIP34_HEIGHT;
+use crate::rules::ConsensusRules;
 
 // ── Retarget constants ────────────────────────────────────────────────────────
 
@@ -18,11 +17,9 @@ pub(super) const MIN_TIMESPAN: u64 = TARGET_TIMESPAN / 4;
 /// Maximum timespan (target timespan × 4, to prevent too-hard mining).
 pub(super) const MAX_TIMESPAN: u64 = TARGET_TIMESPAN * 4;
 
-/// Mainnet powLimit (the maximum permitted target). Equal to the target encoded
-/// by genesis nBits `0x1d00ffff`. Retargets clamp against this so a long
-/// inter-block gap can never push the target above the network minimum
-/// difficulty — matches Bitcoin Core's `consensus.powLimit` clamp in
-/// `pow.cpp::CalculateNextWorkRequired`.
+/// Mainnet powLimit (the maximum permitted target), used by tests. The
+/// limit in force comes from [`ConsensusRules`].
+#[cfg(test)]
 pub(super) const POW_LIMIT_BITS: CompactBits = CompactBits::new(0x1d00_ffff);
 
 // ── HeaderValidationExt ───────────────────────────────────────────────────────
@@ -45,7 +42,11 @@ pub trait HeaderValidationExt {
     /// # Errors
     /// Returns `BlockVersionTooLow` if the header's version is below the floor
     /// for the supplied height.
-    fn check_version(&self, height: BlockHeight) -> Result<(), ValidationError>;
+    fn check_version(
+        &self,
+        height: BlockHeight,
+        rules: &ConsensusRules,
+    ) -> Result<(), ValidationError>;
 }
 
 impl HeaderValidationExt for BlockHeader {
@@ -66,20 +67,12 @@ impl HeaderValidationExt for BlockHeader {
         Ok(())
     }
 
-    fn check_version(&self, height: BlockHeight) -> Result<(), ValidationError> {
-        const BIP65_HEIGHT: BlockHeight = BlockHeight::new(388_381);
-        const BIP66_HEIGHT: BlockHeight = BlockHeight::new(363_725);
-
-        let required = BlockVersion::new(if height >= BIP65_HEIGHT {
-            4
-        } else if height >= BIP66_HEIGHT {
-            3
-        } else if height >= BIP34_HEIGHT {
-            2
-        } else {
-            1
-        });
-
+    fn check_version(
+        &self,
+        height: BlockHeight,
+        rules: &ConsensusRules,
+    ) -> Result<(), ValidationError> {
+        let required = rules.min_block_version(height);
         if self.version() < required {
             return Err(ValidationError::BlockVersionTooLow {
                 version: self.version(),
@@ -119,19 +112,20 @@ impl RetargetExt for CompactBits {
 /// Testnet 20-minute reset: if no block for 20 min, difficulty drops to minimum.
 const TESTNET_RESET_SECONDS: u32 = 1200;
 
-/// Compute the expected nBits for the block at `parent_height + 1`.
+/// Compute the expected nBits for the block at `parent_height + 1`, under
+/// the view's rules.
 ///
 /// `block_time` is the new block's timestamp, needed for the testnet
 /// 20-minute difficulty reset rule (BIP94 / testnet3 legacy).
-/// `allow_min_difficulty` should be true for testnet3/testnet4, false
-/// for mainnet/signet.
 pub(super) fn expected_nbits(
     parent_height: BlockHeight,
     parent: BlockHeader,
     view: &impl ChainView,
     block_time: BlockTime,
-    allow_min_difficulty: bool,
 ) -> Result<CompactBits, ValidationError> {
+    let rules = view.rules();
+    let pow_limit = rules.pow_limit;
+    let allow_min_difficulty = rules.allow_min_difficulty;
     let this_height = parent_height + 1;
 
     // Retarget boundary.
@@ -147,23 +141,23 @@ pub(super) fn expected_nbits(
 
         return parent
             .bits()
-            .retarget(clamped, TARGET_TIMESPAN, POW_LIMIT_BITS)
+            .retarget(clamped, TARGET_TIMESPAN, pow_limit)
             .ok_or(ValidationError::InvalidBits);
     }
 
     // Testnet 20-minute reset: if the block timestamp exceeds the parent
     // by more than 2× the target spacing, allow minimum difficulty.
     if allow_min_difficulty && block_time > parent.time() + TESTNET_RESET_SECONDS {
-        return Ok(POW_LIMIT_BITS);
+        return Ok(pow_limit);
     }
 
     // No retarget — carry parent's bits. On testnets, if the parent was a
     // min-difficulty block but we're back within 20 min, walk back to find
     // the last non-min-difficulty block's nBits.
-    if allow_min_difficulty && parent.bits() == POW_LIMIT_BITS {
+    if allow_min_difficulty && parent.bits() == pow_limit {
         let mut h = parent_height;
         let mut hdr = parent;
-        while h > BlockHeight::ZERO && h % RETARGET_INTERVAL != 0 && hdr.bits() == POW_LIMIT_BITS {
+        while h > BlockHeight::ZERO && h % RETARGET_INTERVAL != 0 && hdr.bits() == pow_limit {
             h = h.saturating_sub(1);
             hdr = view
                 .get_header_at(h)?
@@ -495,7 +489,7 @@ mod tests {
     // ── expected_nbits tests ─────────────────────────────────────────────────
 
     use crate::chain_view::MemoryChainView;
-    use mantle::primitives::Nonce;
+    use mantle::primitives::{BlockVersion, Nonce};
 
     /// Helper: build a dummy header with the given time and bits.
     fn dummy_header(time: u32, bits: CompactBits) -> BlockHeader {
@@ -520,7 +514,6 @@ mod tests {
             parent,
             &view,
             BlockTime::new(1_000_600),
-            false,
         )
         .unwrap();
         assert_eq!(result, bits);
@@ -692,7 +685,6 @@ mod tests {
             parent,
             &view,
             BlockTime::new(base_time + 2016 * 600),
-            false,
         )
         .unwrap();
         // With exactly TARGET_TIMESPAN the recalculated target equals the

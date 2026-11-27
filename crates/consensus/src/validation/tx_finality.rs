@@ -6,28 +6,15 @@ use crate::error::ValidationError;
 ///
 /// A transaction is final when its `nLockTime` is zero, lies below the
 /// block's height (height locks) or cutoff time (time locks), or every input
-/// opts out with `nSequence = 0xffffffff`. From BIP113 activation the cutoff
-/// time is the median time past of the previous 11 blocks instead of the
-/// block's own timestamp.
+/// opts out with `nSequence = 0xffffffff`. The cutoff is the block's own
+/// timestamp before BIP113 and the median time past from it on.
 pub(super) struct TxFinality {
     height: BlockHeight,
     cutoff_time: BlockTime,
 }
 
 impl TxFinality {
-    /// Mainnet height at which BIP113 (with BIP68 and BIP112) became active.
-    pub(super) const BIP113_HEIGHT: BlockHeight = BlockHeight::new(419_328);
-
-    pub(super) fn new(
-        height: BlockHeight,
-        block_time: BlockTime,
-        median_time_past: BlockTime,
-    ) -> Self {
-        let cutoff_time = if height >= Self::BIP113_HEIGHT {
-            median_time_past
-        } else {
-            block_time
-        };
+    pub(super) fn new(height: BlockHeight, cutoff_time: BlockTime) -> Self {
         Self {
             height,
             cutoff_time,

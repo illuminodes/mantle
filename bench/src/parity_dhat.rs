@@ -28,6 +28,7 @@ use mantle::codec::Decode;
 use mantle::primitives::{
     Block, BlockHeight, Hash256, OutPoint, Satoshi, Transaction, TxHash, TxOut,
 };
+use mantle_consensus::rules::ConsensusRules;
 use mantle_consensus::script::{ScriptFlags, verify_script};
 
 #[global_allocator]
@@ -72,7 +73,7 @@ fn build_jobs() -> Vec<Job> {
             eprintln!("missing block {h}, stopping at prefix already loaded");
             break;
         };
-        let flags = ScriptFlags::for_height(BlockHeight::new(h));
+        let flags = ConsensusRules::MAINNET.script_flags(BlockHeight::new(h));
 
         for tx in &block.transactions {
             let txid = tx.txid().expect("txid");

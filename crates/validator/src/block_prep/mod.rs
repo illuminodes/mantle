@@ -46,25 +46,20 @@ pub enum Prepared {
 /// block reads from the UTXO set. None of this depends on earlier blocks
 /// being connected, so many threads can prepare blocks ahead of the one
 /// being connected.
+///
+/// Blocks are checked under the consensus rules the header snapshot carries.
 pub struct BlockPreparer<C> {
     headers: Arc<HeaderSnapshot>,
     clock: C,
-    allow_min_difficulty: bool,
     commits: CommitPlan,
 }
 
 impl<C: Clock> BlockPreparer<C> {
     #[must_use]
-    pub fn new(
-        headers: Arc<HeaderSnapshot>,
-        clock: C,
-        allow_min_difficulty: bool,
-        commits: CommitPlan,
-    ) -> Self {
+    pub fn new(headers: Arc<HeaderSnapshot>, clock: C, commits: CommitPlan) -> Self {
         Self {
             headers,
             clock,
-            allow_min_difficulty,
             commits,
         }
     }
@@ -113,6 +108,6 @@ impl<C: Clock> BlockPreparer<C> {
             height: BlockHeight::new(height.to_u32().saturating_sub(1)),
         };
         let view = PrefetchedView::new(&empty, &self.headers, parent);
-        validate_block_context_with_clock(block, &view, &self.clock, self.allow_min_difficulty)
+        validate_block_context_with_clock(block, &view, &self.clock)
     }
 }

@@ -216,42 +216,24 @@ fn p2sh_sigops_come_from_the_redeem_script() {
 
 #[test]
 fn locktime_at_the_block_height_is_not_final() {
-    let finality = TxFinality::new(BlockHeight::new(500), BlockTime::new(0), BlockTime::new(0));
+    let finality = TxFinality::new(BlockHeight::new(500), BlockTime::new(0));
     assert!(!finality.is_final(&Fixture::spend(500, Sequence::new(0))));
     assert!(finality.is_final(&Fixture::spend(499, Sequence::new(0))));
 }
 
 #[test]
 fn final_sequences_override_an_unmet_locktime() {
-    let finality = TxFinality::new(BlockHeight::new(500), BlockTime::new(0), BlockTime::new(0));
+    let finality = TxFinality::new(BlockHeight::new(500), BlockTime::new(0));
     assert!(finality.is_final(&Fixture::spend(10_000, Sequence::MAX)));
 }
 
 #[test]
-fn time_locks_use_median_time_past_from_bip113() {
-    let mtp = 1_500_000_000;
-    let block_time = mtp + 3_600;
-    let tx = Fixture::spend(mtp + 1, Sequence::new(0));
-
-    let before = TxFinality::new(
-        BlockHeight::new(TxFinality::BIP113_HEIGHT.to_u32() - 1),
-        BlockTime::new(block_time),
-        BlockTime::new(mtp),
-    );
-    assert!(
-        before.is_final(&tx),
-        "pre-BIP113 time locks compare against the block time"
-    );
-
-    let after = TxFinality::new(
-        TxFinality::BIP113_HEIGHT,
-        BlockTime::new(block_time),
-        BlockTime::new(mtp),
-    );
-    assert!(
-        !after.is_final(&tx),
-        "post-BIP113 time locks compare against median time past"
-    );
+fn time_locks_compare_against_the_cutoff_time() {
+    let cutoff = 1_500_000_000;
+    let tx = Fixture::spend(cutoff + 1, Sequence::new(0));
+    let height = BlockHeight::new(500_000);
+    assert!(TxFinality::new(height, BlockTime::new(cutoff + 3_600)).is_final(&tx));
+    assert!(!TxFinality::new(height, BlockTime::new(cutoff)).is_final(&tx));
 }
 
 #[test]
@@ -268,7 +250,7 @@ fn context_validation_rejects_a_non_final_transaction() {
         ],
     );
     assert_eq!(
-        validate_block_context_with_clock(&block, &view, &FixedClock(u64::MAX / 2), false),
+        validate_block_context_with_clock(&block, &view, &FixedClock(u64::MAX / 2)),
         Err(ValidationError::NonFinalTransaction { tx_index: 1 })
     );
 }
@@ -277,7 +259,7 @@ fn context_validation_rejects_a_non_final_transaction() {
 fn mainnet_block_481828_witness_commitment_verifies() {
     let block = Fixture::mainnet_481828();
     assert_eq!(
-        WitnessCommitment::check(&block, BlockHeight::new(481_828)),
+        WitnessCommitment::check(&block, true),
         Ok(())
     );
 }
@@ -289,7 +271,7 @@ fn a_tampered_witness_commitment_is_rejected() {
     spk[10] ^= 0x01;
     block.transactions[0].outputs[1].script_pubkey = spk.into();
     assert_eq!(
-        WitnessCommitment::check(&block, BlockHeight::new(481_828)),
+        WitnessCommitment::check(&block, true),
         Err(ValidationError::BadWitnessMerkleMatch)
     );
 }
@@ -299,7 +281,7 @@ fn a_wrong_size_witness_reserved_value_is_rejected() {
     let mut block = Fixture::mainnet_481828();
     block.transactions[0].inputs[0].witness = Witness::from_slice(&[&[0u8; 31][..]]);
     assert_eq!(
-        WitnessCommitment::check(&block, BlockHeight::new(481_828)),
+        WitnessCommitment::check(&block, true),
         Err(ValidationError::BadWitnessNonceSize)
     );
 }
@@ -311,7 +293,7 @@ fn witness_data_without_a_commitment_is_rejected() {
     spend.inputs[0].witness = Witness::from_slice(&[&[0x01][..]]);
     let block = Fixture::block(Hash256::ZERO, 0, vec![Fixture::coinbase(height), spend]);
     assert_eq!(
-        WitnessCommitment::check(&block, height),
+        WitnessCommitment::check(&block, true),
         Err(ValidationError::UnexpectedWitness { tx_index: 1 })
     );
 
@@ -320,17 +302,16 @@ fn witness_data_without_a_commitment_is_rejected() {
         0,
         vec![Fixture::coinbase(height), Fixture::spend(0, Sequence::MAX)],
     );
-    assert_eq!(WitnessCommitment::check(&plain, height), Ok(()));
+    assert_eq!(WitnessCommitment::check(&plain, true), Ok(()));
 }
 
 #[test]
 fn a_commitment_before_segwit_activation_does_not_permit_witness_data() {
     let mut block = Fixture::mainnet_481828();
-    let height = BlockHeight::new(WitnessCommitment::SEGWIT_HEIGHT.to_u32() - 1);
     assert_eq!(
-        WitnessCommitment::check(&block, height),
+        WitnessCommitment::check(&block, false),
         Err(ValidationError::UnexpectedWitness { tx_index: 0 })
     );
     block.transactions[0].inputs[0].witness = Witness::empty();
-    assert_eq!(WitnessCommitment::check(&block, height), Ok(()));
+    assert_eq!(WitnessCommitment::check(&block, false), Ok(()));
 }

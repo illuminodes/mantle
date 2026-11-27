@@ -33,7 +33,7 @@ Usage:
     discover-peers [OPTIONS]
 
 Options:
-    --network NAME        mainnet | testnet3 | testnet4 | signet | regtest
+    --network NAME        mainnet | testnet3 | testnet4 | testnet5 | signet | regtest
                           (default: testnet4).
     --peer HOST:PORT      Extra P2P peer to dial; may be repeated. Combined
                           with the network's default DNS seeds.

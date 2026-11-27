@@ -6,7 +6,6 @@
 
 use std::ops::{BitAnd, BitOr, BitOrAssign, Not, Sub};
 
-use mantle::primitives::BlockHeight;
 
 /// Script verification flags. Bit positions match Core's `SCRIPT_VERIFY_*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
@@ -79,22 +78,6 @@ impl ScriptFlags {
     /// Discourage non-default pubkey types in taproot.
     pub const DISCOURAGE_UPGRADABLE_PUBKEYTYPE: Self = Self(1 << 20);
 
-    /// Mainnet activation heights, in chronological order. Each entry adds
-    /// flag bits at the named height; flags are cumulative.
-    ///
-    /// Core instead enables P2SH, WITNESS and TAPROOT from genesis and exempts
-    /// two blocks (`…9c22` at 170,060 and `…95ad` at 692,261). Both lie below
-    /// the activation heights here, so the two schemes agree on the mainnet
-    /// chain; `tests_script_flag_history` checks the two exempt spends.
-    const ACTIVATIONS: &'static [(u32, Self)] = &[
-        (173_805, Self::P2SH),                           // BIP16
-        (363_725, Self::DERSIG),                         // BIP66
-        (388_381, Self::CHECKLOCKTIMEVERIFY),            // BIP65
-        (419_328, Self::CHECKSEQUENCEVERIFY),            // BIP112/68/113
-        (481_824, Self::WITNESS.union(Self::NULLDUMMY)), // BIP141/143/147
-        (709_633, Self::TAPROOT),                        // BIP341/342
-    ];
-
     /// Construct from raw bits — for fuzzer parity. Prefer the named constants.
     #[inline]
     #[must_use]
@@ -123,23 +106,6 @@ impl ScriptFlags {
         Self(self.0 | other.0)
     }
 
-    /// Mainnet flag set active at `height`, matching Core's behaviour.
-    ///
-    /// `conformance/tests/proptest.rs` compares this against Core's table.
-    #[must_use]
-    pub fn for_height(height: BlockHeight) -> Self {
-        let h = height.to_u32();
-        let mut flags = Self::NONE;
-        let mut i = 0;
-        while i < Self::ACTIVATIONS.len() {
-            let (activation_height, bits) = Self::ACTIVATIONS[i];
-            if h >= activation_height {
-                flags = flags.union(bits);
-            }
-            i += 1;
-        }
-        flags
-    }
 }
 
 impl BitOr for ScriptFlags {
@@ -206,37 +172,6 @@ mod tests {
         let g = f - ScriptFlags::P2SH;
         assert!(!g.contains(ScriptFlags::P2SH));
         assert!(g.contains(ScriptFlags::DERSIG));
-    }
-
-    #[test]
-    fn for_height_genesis_is_none() {
-        assert_eq!(
-            ScriptFlags::for_height(BlockHeight::new(0)),
-            ScriptFlags::NONE
-        );
-    }
-
-    #[test]
-    fn for_height_after_p2sh_includes_p2sh() {
-        let f = ScriptFlags::for_height(BlockHeight::new(200_000));
-        assert!(f.contains(ScriptFlags::P2SH));
-        assert!(!f.contains(ScriptFlags::DERSIG));
-    }
-
-    #[test]
-    fn for_height_post_taproot_includes_everything() {
-        let f = ScriptFlags::for_height(BlockHeight::new(800_000));
-        for bit in [
-            ScriptFlags::P2SH,
-            ScriptFlags::DERSIG,
-            ScriptFlags::CHECKLOCKTIMEVERIFY,
-            ScriptFlags::CHECKSEQUENCEVERIFY,
-            ScriptFlags::WITNESS,
-            ScriptFlags::NULLDUMMY,
-            ScriptFlags::TAPROOT,
-        ] {
-            assert!(f.contains(bit), "missing flag at height 800_000");
-        }
     }
 
     #[test]

@@ -346,7 +346,7 @@ mod stage2_context {
         };
         let clock = FixedClock(clock_now + 3600);
         bencher.bench(|| {
-            validate_block_context_with_clock(black_box(&block), &view, &clock, false)
+            validate_block_context_with_clock(black_box(&block), &view, &clock)
                 .expect("valid block must pass context validation");
         });
     }

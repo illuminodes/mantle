@@ -2,14 +2,17 @@ use mantle::collections::{BuildPrehashedHasher, PrehashedMap};
 use mantle::primitives::{BlockHeader, BlockHeight, BlockTime, Hash256, OutPoint};
 use mantle_consensus::chain_view::{ChainView, Coin, TipInfo};
 use mantle_consensus::error::ChainViewError;
+use mantle_consensus::rules::ConsensusRules;
 
 /// Coins a block reads, keyed by outpoint. `None` marks an outpoint that
 /// is not in the UTXO set as of the block's parent.
 pub type CoinMap = PrehashedMap<OutPoint, Option<Coin>>;
 
 /// A snapshot of headers used to serve `get_header*` and `median_time_past`
-/// queries during block validation without hitting storage per-call.
+/// queries during block validation without hitting storage per-call, with
+/// the consensus rules of the network the headers belong to.
 pub struct HeaderSnapshot {
+    rules: ConsensusRules,
     /// Headers indexed by height (contiguous from some base).
     headers: Vec<(Hash256, BlockHeader)>,
     /// Base height of `headers[0]`.
@@ -56,10 +59,23 @@ impl HeaderSnapshot {
             by_hash.insert(*hash, h);
         }
         Ok(Self {
+            rules: ConsensusRules::MAINNET,
             headers: entries,
             base: base_height.to_u32(),
             by_hash,
         })
+    }
+
+    /// Validate against `rules` instead of mainnet's.
+    #[must_use]
+    pub fn with_rules(mut self, rules: ConsensusRules) -> Self {
+        self.rules = rules;
+        self
+    }
+
+    #[must_use]
+    pub fn rules(&self) -> &ConsensusRules {
+        &self.rules
     }
 
     #[must_use]
@@ -176,6 +192,10 @@ impl ChainView for PrefetchedView<'_> {
 
     fn tip(&self) -> TipInfo {
         self.tip.clone()
+    }
+
+    fn rules(&self) -> &ConsensusRules {
+        self.headers.rules()
     }
 }
 

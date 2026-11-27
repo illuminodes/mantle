@@ -1,4 +1,5 @@
 mod bip30;
+mod bip54;
 pub(crate) mod block_coins;
 mod clock;
 mod connect;
@@ -15,6 +16,7 @@ mod witness_commitment;
 // ── Re-exports (preserve the public API of the old validation.rs) ─────────────
 
 pub use bip30::Bip30;
+pub use bip54::Bip54Block;
 pub use clock::{Clock, FixedClock, SystemClock};
 pub use connect::{BlockHeightExt, connect_block};
 pub use header_context::{HeaderContext, HeaderContextExt};
@@ -39,7 +41,6 @@ pub const MAX_FUTURE_BLOCK_TIME: u64 = 2 * 60 * 60;
 use crate::chain_view::ChainView;
 use crate::error::ValidationError;
 use clock::SystemClock as _SystemClock;
-use structure::BIP34_HEIGHT as _BIP34_HEIGHT;
 use tx_finality::TxFinality;
 
 // ── Stage 2: contextual validation ───────────────────────────────────────────
@@ -47,16 +48,16 @@ use tx_finality::TxFinality;
 /// Stage 2: contextual validation, using the wall clock for the
 /// "≤ now + 2h" timestamp rule.
 ///
-/// Requires the header chain (via `ChainView`). Does not touch the UTXO set.
+/// Requires the header chain (via `ChainView`), and follows its consensus
+/// rules. Does not touch the UTXO set.
 ///
 /// # Errors
 /// Returns the first `ValidationError` encountered.
 pub fn validate_block_context(
     block: &mantle::primitives::Block,
     view: &impl ChainView,
-    allow_min_difficulty: bool,
 ) -> Result<(), ValidationError> {
-    validate_block_context_with_clock(block, view, &_SystemClock, allow_min_difficulty)
+    validate_block_context_with_clock(block, view, &_SystemClock)
 }
 
 /// Stage 2: contextual validation with an injected clock.
@@ -66,27 +67,32 @@ pub fn validate_block_context(
 /// (deterministic clocks) and for historical replay (clock pinned to the
 /// block being replayed).
 ///
-/// `allow_min_difficulty` enables the testnet 20-minute difficulty reset
-/// rule (testnet3/testnet4). Must be false for mainnet/signet.
-///
 /// # Errors
 /// Returns the first `ValidationError` encountered.
 pub fn validate_block_context_with_clock(
     block: &mantle::primitives::Block,
     view: &impl ChainView,
     clock: &impl Clock,
-    allow_min_difficulty: bool,
 ) -> Result<(), ValidationError> {
     let header = &block.header;
-    let context = header.check_context(view, clock, allow_min_difficulty)?;
+    let rules = view.rules();
+    let context = header.check_context(view, clock)?;
+    let height = context.height;
 
-    // BIP34: coinbase scriptSig must begin with encoded block height.
-    if context.height >= _BIP34_HEIGHT && !block.transactions[0].validate_bip34(context.height) {
+    if height >= rules.bip34_height && !block.transactions[0].validate_bip34(height) {
         return Err(ValidationError::Bip34HeightMissing);
     }
 
-    TxFinality::new(context.height, header.time(), context.median_time_past).check(block)?;
-    WitnessCommitment::check(block, context.height)?;
+    let cutoff = if height >= rules.csv_height {
+        context.median_time_past
+    } else {
+        header.time()
+    };
+    TxFinality::new(height, cutoff).check(block)?;
+    WitnessCommitment::check(block, height >= rules.segwit_height)?;
+    if rules.bip54_active(height) {
+        Bip54Block::new(block, height).check()?;
+    }
 
     Ok(())
 }
@@ -97,6 +103,8 @@ pub fn validate_block_context_with_clock(
 mod tests;
 #[cfg(test)]
 mod tests_bip30;
+#[cfg(test)]
+mod tests_bip54;
 #[cfg(test)]
 mod tests_block_rules;
 #[cfg(test)]

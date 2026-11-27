@@ -13,6 +13,8 @@ pub struct SigopCost;
 
 impl SigopCost {
     pub(super) const MAX_BLOCK_COST: u64 = 80_000;
+    /// BIP54 limit on potentially executed legacy sigops per transaction.
+    pub const MAX_TX_BIP54: u64 = 2_500;
     pub(super) const WITNESS_SCALE_FACTOR: u64 = 4;
     const MAX_PUBKEYS_PER_MULTISIG: u64 = 20;
 
@@ -56,6 +58,26 @@ impl SigopCost {
         Self::redeem_script(script_sig, spent_spk).map_or(0, |redeem| Self::count(redeem, true))
     }
 
+    /// BIP54 sigops of `tx`, whose inputs spend the scriptPubKeys `spent`
+    /// in order.
+    pub fn bip54_tx<'a, T: TxView>(tx: &T, spent: impl Iterator<Item = &'a [u8]>) -> u64 {
+        tx.inputs()
+            .zip(spent)
+            .map(|(input, spk)| Self::bip54(input.script_sig(), spk))
+            .sum()
+    }
+
+    /// BIP54 sigops of one input: the scriptSig and the spent scriptPubKey,
+    /// or for a P2SH spend its redeem script, all counted accurately.
+    fn bip54(script_sig: &[u8], spent_spk: &[u8]) -> u64 {
+        let spent = if Self::is_p2sh(spent_spk) {
+            Self::p2sh(script_sig, spent_spk)
+        } else {
+            Self::count(spent_spk, true)
+        };
+        Self::count(script_sig, true) + spent
+    }
+
     /// Witness sigops of one input. `spent_spk` is the output being spent.
     pub(super) fn witness<I: InputView>(input: &I, spent_spk: &[u8]) -> u64 {
         if let Some((version, program)) = witness_program_of(spent_spk) {
@@ -84,12 +106,12 @@ impl SigopCost {
     }
 
     /// The last push of a push-only scriptSig spending a P2SH output.
+    fn is_p2sh(spk: &[u8]) -> bool {
+        spk.len() == 23 && spk[0] == 0xa9 && spk[1] == 0x14 && spk[22] == 0x87
+    }
+
     fn redeem_script<'a>(script_sig: &'a [u8], spent_spk: &[u8]) -> Option<&'a [u8]> {
-        let is_p2sh = spent_spk.len() == 23
-            && spent_spk[0] == 0xa9
-            && spent_spk[1] == 0x14
-            && spent_spk[22] == 0x87;
-        if !is_p2sh || !is_push_only(script_sig) {
+        if !Self::is_p2sh(spent_spk) || !is_push_only(script_sig) {
             return None;
         }
         let mut reader = ScriptReader::new(script_sig);

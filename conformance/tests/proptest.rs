@@ -194,19 +194,19 @@ proptest! {
     }
 }
 
-// ── ScriptFlags::for_height parity ───────────────────────────────────────────
+// ── Mainnet script flag parity ───────────────────────────────────────────────
 
 proptest! {
-    /// `ScriptFlags::for_height` must match `bitcoinconsensus::height_to_flags`
-    /// at every mainnet height. This is the M4 gate: all flag bits are active.
+    /// `ConsensusRules::MAINNET.script_flags` must match
+    /// `bitcoinconsensus::height_to_flags` at every mainnet height.
     #[test]
     fn flags_for_height_matches_bitcoinconsensus(h in 0u32..=900_000u32) {
         use mantle::primitives::BlockHeight;
         use mantle_conformance::conformance;
-        use mantle_consensus::script::ScriptFlags;
+        use mantle_consensus::rules::ConsensusRules;
 
         let oracle = conformance::flags_for_height(h);
-        let ours   = ScriptFlags::for_height(BlockHeight::new(h)).bits();
+        let ours   = ConsensusRules::MAINNET.script_flags(BlockHeight::new(h)).bits();
         prop_assert_eq!(
             oracle, ours,
             "flags_for_height({}) diverged: oracle={:#010x} ours={:#010x}",
